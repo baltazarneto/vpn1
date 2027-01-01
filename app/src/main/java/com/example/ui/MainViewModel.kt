@@ -12,6 +12,9 @@ import com.example.data.UserSettings
 import com.example.vpn.ConnectionState
 import com.example.vpn.LogLevel
 import com.example.vpn.Mask53VpnService
+import com.example.vpn.OpenVpnEngineManager
+import com.example.vpn.PublicIpChecker
+import com.example.vpn.PublicIpInfo
 import com.example.vpn.SplitMode
 import com.example.vpn.TransportMode
 import com.example.vpn.VpnConfig
@@ -20,6 +23,7 @@ import com.example.vpn.VpnMode
 import com.example.vpn.VpnRuntimeState
 import com.example.vpn.VpnTelemetry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -60,6 +64,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         list.firstOrNull { it.id == prefs.selectedProfileId } ?: list.firstOrNull()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    private val _publicIp = MutableStateFlow<PublicIpInfo?>(null)
+    val publicIp: StateFlow<PublicIpInfo?> = _publicIp.asStateFlow()
+
+    private val _ipLoading = MutableStateFlow(false)
+    val ipLoading: StateFlow<Boolean> = _ipLoading.asStateFlow()
+
     private val _installedApps = MutableStateFlow<List<InstalledAppItem>>(emptyList())
     val installedApps: StateFlow<List<InstalledAppItem>> = _installedApps.asStateFlow()
 
@@ -72,34 +82,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isDiscovering = MutableStateFlow(false)
     val isDiscovering: StateFlow<Boolean> = _isDiscovering.asStateFlow()
 
+    private val _isRefreshingCountries = MutableStateFlow(false)
+    val isRefreshingCountries: StateFlow<Boolean> = _isRefreshingCountries.asStateFlow()
+
     private val _feedback = MutableStateFlow<FeedbackBanner?>(null)
     val feedback: StateFlow<FeedbackBanner?> = _feedback.asStateFlow()
 
     init {
         viewModelScope.launch {
             serverRepo.ensureSeeded()
+            // Auto-fetch real Bitmask/Riseup UDP:53 + VPNGate country servers on first launch
+            if (!serverRepo.hasFullVpnServers()) {
+                refreshCountryServers(silent = true)
+                discoverLeapProvider("riseup.net", silent = true)
+            }
         }
+        refreshPublicIp()
         loadInstalledApps()
+
+        // Automatically re-check real public IP when VPN transitions to Connected or Disconnected
+        viewModelScope.launch {
+            var lastWasConnected = false
+            connectionState.collect { state ->
+                val isConnected = state is ConnectionState.Connected
+                if (isConnected != lastWasConnected) {
+                    lastWasConnected = isConnected
+                    delay(1800L)
+                    refreshPublicIp()
+                }
+            }
+        }
     }
 
     fun clearFeedback() {
         _feedback.value = null
     }
 
+    fun refreshPublicIp() {
+        if (_ipLoading.value) return
+        viewModelScope.launch {
+            _ipLoading.value = true
+            PublicIpChecker.fetchPublicIp()
+                .onSuccess { info ->
+                    _publicIp.value = info
+                }
+                .onFailure { err ->
+                    VpnRuntimeState.log(LogLevel.WARN, "IP", "Falha ao verificar IP público: ${err.message}")
+                }
+            _ipLoading.value = false
+        }
+    }
+
     fun buildCurrentVpnConfig(): VpnConfig? {
         val profile = selectedProfile.value ?: return null
         val prefs = settings.value
-        val effectiveTransport = if (profile.mode == VpnMode.DNS_SHIELD) {
-            if (prefs.preferredTransport == TransportMode.DOH_HTTPS && profile.dohUrl.isBlank()) {
+        val effectiveTransport = when (profile.mode) {
+            VpnMode.OPENVPN_FULL -> if (profile.protocol.equals("udp", ignoreCase = true)) {
                 TransportMode.UDP_53_RAW
             } else {
-                prefs.preferredTransport
+                TransportMode.TCP_443
             }
-        } else {
-            if (prefs.preferredTransport == TransportMode.DOH_HTTPS) {
-                TransportMode.UDP_53_DNS_FRAMED
-            } else {
-                prefs.preferredTransport
+            VpnMode.DNS_SHIELD -> {
+                if (prefs.preferredTransport == TransportMode.DOH_HTTPS && profile.dohUrl.isBlank()) {
+                    TransportMode.UDP_53_RAW
+                } else {
+                    prefs.preferredTransport
+                }
+            }
+            VpnMode.FULL_TUNNEL_UDP53 -> {
+                if (prefs.preferredTransport == TransportMode.DOH_HTTPS ||
+                    prefs.preferredTransport == TransportMode.TCP_443
+                ) {
+                    TransportMode.UDP_53_DNS_FRAMED
+                } else {
+                    prefs.preferredTransport
+                }
             }
         }
         return VpnConfig(
@@ -111,6 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             port = profile.port,
             psk = profile.psk,
             dohUrl = profile.dohUrl.ifBlank { "https://cloudflare-dns.com/dns-query" },
+            ovpnConfig = profile.ovpnConfig,
             blockTrackers = prefs.blockTrackers,
             splitMode = prefs.splitMode,
             splitPackages = prefs.splitPackages,
@@ -118,23 +176,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startVpnConnection() {
-        val config = buildCurrentVpnConfig() ?: return
-        Mask53VpnService.connect(app, config)
+        val profile = selectedProfile.value ?: run {
+            _feedback.value = FeedbackBanner("Selecione um servidor primeiro.", true)
+            return
+        }
+        if (profile.isFullVpn) {
+            // Stop DNS Shield service if it happens to be running
+            Mask53VpnService.disconnect(app)
+            val transport = if (profile.protocol.equals("udp", ignoreCase = true)) {
+                if (profile.port == 53) TransportMode.UDP_53_RAW else TransportMode.UDP_53_DNS_FRAMED
+            } else {
+                TransportMode.TCP_443
+            }
+            OpenVpnEngineManager.connect(
+                profileName = profile.name,
+                endpoint = "${profile.host}:${profile.port} (${profile.protocol.uppercase()})",
+                ovpnConfig = profile.ovpnConfig,
+                transport = transport,
+            )
+        } else {
+            OpenVpnEngineManager.disconnect()
+            val config = buildCurrentVpnConfig() ?: return
+            Mask53VpnService.connect(app, config)
+        }
     }
 
     fun stopVpnConnection() {
+        OpenVpnEngineManager.disconnect()
         Mask53VpnService.disconnect(app)
     }
 
     fun selectProfile(profile: ServerProfileEntity) {
         viewModelScope.launch {
             prefsRepo.selectProfile(profile.id)
-            if (profile.mode == VpnMode.FULL_TUNNEL_UDP53 &&
-                settings.value.preferredTransport == TransportMode.DOH_HTTPS
-            ) {
-                prefsRepo.setPreferredTransport(TransportMode.UDP_53_DNS_FRAMED)
-            }
-            VpnRuntimeState.log(LogLevel.INFO, "CFG", "Perfil ativo: ${profile.name} (${profile.host}:${profile.port})")
+            VpnRuntimeState.log(
+                LogLevel.INFO,
+                "CFG",
+                "Perfil ativo: ${profile.name} (${profile.host}:${profile.port} • ${profile.mode.labelPt})"
+            )
         }
     }
 
@@ -181,7 +260,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _probingIds.value = _probingIds.value + profile.id
             val result = serverRepo.probeProfile(profile)
             result.onSuccess { ms ->
-                _feedback.value = FeedbackBanner("${profile.name}: ${ms} ms (UDP:${profile.port})", false)
+                _feedback.value = FeedbackBanner("${profile.name}: ${ms} ms", false)
             }.onFailure { err ->
                 _feedback.value = FeedbackBanner("${profile.name}: ${err.message ?: "sem resposta"}", true)
             }
@@ -190,9 +269,103 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun probeAllProfiles() {
-        val current = profiles.value
-        current.forEach { profile ->
+        profiles.value.take(12).forEach { profile ->
             probeProfile(profile)
+        }
+    }
+
+    fun refreshCountryServers(silent: Boolean = false) {
+        if (_isRefreshingCountries.value) return
+        viewModelScope.launch {
+            _isRefreshingCountries.value = true
+            VpnRuntimeState.log(LogLevel.INFO, "PAÍSES", "Buscando servidores OpenVPN públicos (VPN Gate)…")
+            serverRepo.refreshVpnGateCountries(maxServers = 40)
+                .onSuccess { count ->
+                    VpnRuntimeState.log(LogLevel.SUCCESS, "PAÍSES", "$count servidores de vários países carregados.")
+                    if (!silent) {
+                        _feedback.value = FeedbackBanner("$count servidores de países atualizados!", false)
+                    }
+                }
+                .onFailure { err ->
+                    VpnRuntimeState.log(LogLevel.WARN, "PAÍSES", "Falha ao atualizar países: ${err.message}")
+                    if (!silent) {
+                        _feedback.value = FeedbackBanner(err.message ?: "Falha ao buscar países", true)
+                    }
+                }
+            _isRefreshingCountries.value = false
+        }
+    }
+
+    fun discoverLeapProvider(domain: String, silent: Boolean = false) {
+        if (_isDiscovering.value) return
+        viewModelScope.launch {
+            _isDiscovering.value = true
+            VpnRuntimeState.log(LogLevel.INFO, "LEAP", "Baixando CA, certificado e gateways UDP:53 de $domain…")
+            val result = serverRepo.discoverLeapProvider(domain)
+            result.onSuccess { discovery ->
+                val count = discovery.gateways.size
+                val udp53Count = discovery.gateways.count { it.supportsUdp53 }
+                val certStatus = if (discovery.hasClientCertificate) "OpenVPN 3 pronto!" else "sem cert"
+                val msg = "${discovery.providerName}: $count gateways ($udp53Count UDP:53) • $certStatus"
+                VpnRuntimeState.log(LogLevel.SUCCESS, "LEAP", msg)
+                if (!silent) {
+                    _feedback.value = FeedbackBanner(msg, false)
+                }
+                // Automatically select a UDP:53 LEAP gateway if none selected yet
+                if (silent && discovery.hasClientCertificate) {
+                    discovery.gateways.firstOrNull { it.supportsUdp53 }?.let { gw ->
+                        // Find its inserted row by collecting current profiles later, or let list order float it to top
+                        VpnRuntimeState.log(LogLevel.INFO, "LEAP", "Recomendado: ${gw.name} (${gw.host}:53)")
+                    }
+                }
+            }.onFailure { err ->
+                VpnRuntimeState.log(LogLevel.ERROR, "LEAP", err.message ?: "Falha ao consultar $domain")
+                if (!silent) {
+                    _feedback.value = FeedbackBanner(err.message ?: "Falha na descoberta LEAP", true)
+                }
+            }
+            _isDiscovering.value = false
+        }
+    }
+
+    fun importOvpnProfile(name: String, ovpnText: String) {
+        val trimmed = ovpnText.trim()
+        if (!trimmed.contains("remote ")) {
+            _feedback.value = FeedbackBanner("Arquivo .ovpn inválido: diretiva 'remote' ausente.", true)
+            return
+        }
+        viewModelScope.launch {
+            var host = "servidor.ovpn"
+            var port = 53
+            var proto = "udp"
+            for (rawLine in trimmed.lineSequence()) {
+                val line = rawLine.trim()
+                if (line.startsWith("proto ")) proto = line.removePrefix("proto ").trim().take(3).lowercase()
+                if (line.startsWith("remote ")) {
+                    val parts = line.split(Regex("\\s+"))
+                    if (parts.size >= 2) host = parts[1]
+                    if (parts.size >= 3) port = parts[2].toIntOrNull() ?: port
+                }
+            }
+            val entity = ServerProfileEntity(
+                name = name.trim().ifBlank { "OpenVPN $host" },
+                providerDomain = host,
+                countryCode = "GL",
+                location = "Importado .ovpn • $proto:$port",
+                host = host,
+                port = port,
+                modeName = VpnMode.OPENVPN_FULL.name,
+                transportName = if (proto == "udp") TransportMode.UDP_53_RAW.name else TransportMode.TCP_443.name,
+                protocol = proto,
+                ovpnConfig = trimmed,
+                source = "CUSTOM",
+                supportsUdp53 = proto == "udp" && port == 53,
+                isBuiltIn = false,
+            )
+            val id = serverRepo.addProfile(entity)
+            prefsRepo.selectProfile(id)
+            _feedback.value = FeedbackBanner("Perfil '${entity.name}' importado!", false)
+            VpnRuntimeState.log(LogLevel.SUCCESS, "OVPN", "Importado ${entity.name} ($host:$port/$proto)")
         }
     }
 
@@ -211,13 +384,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val entity = ServerProfileEntity(
                 name = name.trim().ifBlank { "$cleanHost:$cleanPort" },
                 providerDomain = cleanHost,
-                countryCode = "CU",
-                location = if (mode == VpnMode.FULL_TUNNEL_UDP53) "Gateway customizado UDP:$cleanPort" else "Resolver DNS customizado",
+                countryCode = "GL",
+                location = if (mode == VpnMode.FULL_TUNNEL_UDP53) "Gateway customizado UDP:$cleanPort" else "Só DNS customizado",
                 host = cleanHost,
                 port = cleanPort,
                 dohUrl = dohUrl.trim(),
                 modeName = mode.name,
                 transportName = transport.name,
+                source = "CUSTOM",
                 psk = psk.trim(),
                 supportsUdp53 = cleanPort == 53,
                 isBuiltIn = false,
@@ -233,34 +407,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             serverRepo.deleteProfile(profile.id)
             _feedback.value = FeedbackBanner("Removido: ${profile.name}", false)
-        }
-    }
-
-    fun discoverLeapProvider(domain: String) {
-        if (_isDiscovering.value) return
-        viewModelScope.launch {
-            _isDiscovering.value = true
-            VpnRuntimeState.log(LogLevel.INFO, "LEAP", "Consultando EIP Bitmask em $domain…")
-            val result = serverRepo.discoverLeapProvider(domain)
-            result.onSuccess { discovery ->
-                val count = discovery.gateways.size
-                _feedback.value = FeedbackBanner(
-                    "${discovery.providerName}: $count gateway(s) importado(s).",
-                    false,
-                )
-                VpnRuntimeState.log(
-                    LogLevel.SUCCESS,
-                    "LEAP",
-                    "Importados $count gateways de ${discovery.domain} (${discovery.gateways.count { it.supportsUdp53 }} com UDP:53)"
-                )
-                discovery.gateways.firstOrNull { it.supportsUdp53 }?.let {
-                    // Leave selection to user or highlight
-                }
-            }.onFailure { err ->
-                _feedback.value = FeedbackBanner(err.message ?: "Falha na descoberta LEAP", true)
-                VpnRuntimeState.log(LogLevel.ERROR, "LEAP", err.message ?: "Falha ao consultar $domain")
-            }
-            _isDiscovering.value = false
         }
     }
 

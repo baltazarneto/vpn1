@@ -5,7 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
-@Database(entities = [ServerProfileEntity::class], version = 1, exportSchema = false)
+@Database(entities = [ServerProfileEntity::class], version = 2, exportSchema = false)
 abstract class Mask53Database : RoomDatabase() {
     abstract fun serverProfileDao(): ServerProfileDao
 
@@ -19,7 +19,10 @@ abstract class Mask53Database : RoomDatabase() {
                     context.applicationContext,
                     Mask53Database::class.java,
                     "mask53.db"
-                ).build().also { instance = it }
+                )
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

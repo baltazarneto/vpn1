@@ -164,6 +164,10 @@ class Mask53VpnService : VpnService() {
 
         tunnelJob = serviceScope.launch {
             when (config.mode) {
+                VpnMode.OPENVPN_FULL -> failAndStop(
+                    "Use o motor OpenVPN 3",
+                    "Este perfil é um túnel completo OpenVPN 3 gerenciado pelo serviço nativo."
+                )
                 VpnMode.DNS_SHIELD -> runDnsShieldLoop(config)
                 VpnMode.FULL_TUNNEL_UDP53 -> runFullTunnelUdp53(config)
             }

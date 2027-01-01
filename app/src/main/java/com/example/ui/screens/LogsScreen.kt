@@ -149,7 +149,7 @@ fun LogsScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "Protocolo UDP:53: no modo Escudo DNS o app protege consultas DNS reais imediatamente sem servidor próprio. No modo Túnel UDP:53 completo, o handshake exige um endpoint compatível com framing M5 (AES-256-GCM opcional).",
+                            text = "Motor OpenVPN 3 (libovpn3.so) integrado: ao conectar em Bitmask/Riseup (UDP:53), VPN Gate (países ao vivo) ou perfil .ovpn, todo o tráfego é criptografado e o IP público muda de verdade. O modo Só DNS protege apenas consultas UDP:53.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

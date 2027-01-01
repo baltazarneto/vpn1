@@ -15,8 +15,13 @@ data class ServerProfileEntity(
     val host: String,
     val port: Int = 53,
     val dohUrl: String = "",
-    val modeName: String = VpnMode.DNS_SHIELD.name,
+    val modeName: String = VpnMode.OPENVPN_FULL.name,
     val transportName: String = TransportMode.UDP_53_RAW.name,
+    val protocol: String = "udp",
+    val ovpnConfig: String = "",
+    val source: String = "DNS", // LEAP | VPNGATE | CUSTOM | DNS
+    val speedMbps: Double = 0.0,
+    val score: Long = 0L,
     val psk: String = "",
     val supportsUdp53: Boolean = true,
     val isLeapDiscovered: Boolean = false,
@@ -31,4 +36,7 @@ data class ServerProfileEntity(
 
     val transport: TransportMode
         get() = runCatching { TransportMode.valueOf(transportName) }.getOrDefault(TransportMode.UDP_53_RAW)
+
+    val isFullVpn: Boolean
+        get() = mode == VpnMode.OPENVPN_FULL && ovpnConfig.isNotBlank()
 }

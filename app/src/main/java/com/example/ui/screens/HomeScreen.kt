@@ -31,12 +31,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -44,8 +42,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -81,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.ServerProfileEntity
@@ -88,7 +86,9 @@ import com.example.data.UserSettings
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.Mask53ThemeTokens
 import com.example.vpn.ConnectionState
+import com.example.vpn.CountryUtils
 import com.example.vpn.Mask53VpnService
+import com.example.vpn.PublicIpInfo
 import com.example.vpn.TransportMode
 import com.example.vpn.VpnMode
 import com.example.vpn.VpnTelemetry
@@ -100,8 +100,11 @@ fun HomeScreen(
     telemetry: VpnTelemetry,
     selectedProfile: ServerProfileEntity?,
     settings: UserSettings,
+    publicIp: PublicIpInfo?,
+    ipLoading: Boolean,
     alwaysOnActive: Boolean,
     onToggleVpn: () -> Unit,
+    onRefreshIp: () -> Unit,
     onSelectTransport: (TransportMode) -> Unit,
     onToggleBlockTrackers: (Boolean) -> Unit,
     onToggleTheme: () -> Unit,
@@ -111,19 +114,22 @@ fun HomeScreen(
 ) {
     val statusColors = Mask53ThemeTokens.status
     val accentColor = when (connectionState) {
-        is ConnectionState.Connected -> statusColors.connected
+        is ConnectionState.Connected -> {
+            if (connectionState.mode == VpnMode.OPENVPN_FULL) statusColors.connected else statusColors.protocolAccent
+        }
         is ConnectionState.Connecting -> statusColors.connecting
         is ConnectionState.Error -> statusColors.danger
         ConnectionState.Disconnected -> MaterialTheme.colorScheme.outline
     }
     val softGlowColor = when (connectionState) {
-        is ConnectionState.Connected -> statusColors.connectedSoft
+        is ConnectionState.Connected -> {
+            if (connectionState.mode == VpnMode.OPENVPN_FULL) statusColors.connectedSoft else statusColors.protocolAccentSoft
+        }
         is ConnectionState.Connecting -> statusColors.connectingSoft
         is ConnectionState.Error -> statusColors.dangerSoft
         ConnectionState.Disconnected -> MaterialTheme.colorScheme.surfaceVariant
     }
 
-    // Live session timer when connected
     var elapsedSec by remember { mutableLongStateOf(0L) }
     LaunchedEffect(connectionState) {
         if (connectionState is ConnectionState.Connected) {
@@ -137,7 +143,6 @@ fun HomeScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Subtle atmospheric network mesh header backdrop
         val previewPainter = if (LocalInspectionMode.current) {
             painterResource(R.drawable.img_network_grid_1798778555074)
         } else {
@@ -174,14 +179,14 @@ fun HomeScreen(
 
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
                 .align(Alignment.TopCenter),
         ) {
-            // Top bar: Brand + UDP:53 badge + Theme switch
+            // Top bar
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -211,7 +216,7 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onBackground,
                             )
                             Text(
-                                text = "PRIVACIDADE • PORTA 53",
+                                text = "OPENVPN 3 • BITMASK UDP:53",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = statusColors.protocolAccent,
                             )
@@ -224,20 +229,20 @@ fun HomeScreen(
                     ) {
                         Icon(
                             imageVector = if (settings.darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                            contentDescription = "Alternar tema claro ou escuro",
+                            contentDescription = "Alternar tema",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
 
-            // Centerpiece Bitmask-inspired shield/power hero
+            // Centerpiece shield/power hero
             item {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 4.dp),
+                        .padding(top = 4.dp),
                 ) {
                     PowerShieldOrb(
                         connectionState = connectionState,
@@ -246,7 +251,7 @@ fun HomeScreen(
                         onClick = onToggleVpn,
                     )
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(14.dp))
 
                     AnimatedContent(
                         targetState = connectionState,
@@ -254,7 +259,11 @@ fun HomeScreen(
                     ) { state ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             val titleText = when (state) {
-                                is ConnectionState.Connected -> if (state.mode == VpnMode.DNS_SHIELD) "ESCUDO ATIVO" else "TÚNEL PROTEGIDO"
+                                is ConnectionState.Connected -> when (state.mode) {
+                                    VpnMode.OPENVPN_FULL -> "VPN CONECTADA"
+                                    VpnMode.FULL_TUNNEL_UDP53 -> "TÚNEL M5 ATIVO"
+                                    VpnMode.DNS_SHIELD -> "SÓ DNS ATIVO"
+                                }
                                 is ConnectionState.Connecting -> "ESTABELECENDO…"
                                 is ConnectionState.Error -> state.title.uppercase()
                                 ConnectionState.Disconnected -> "DESCONECTADO"
@@ -269,20 +278,22 @@ fun HomeScreen(
                                 },
                                 textAlign = TextAlign.Center,
                             )
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(4.dp))
                             val subtitleText = when (state) {
-                                is ConnectionState.Connected -> "${state.transport.shortBadge} • ${state.endpoint} • ${formatDuration(elapsedSec)}"
+                                is ConnectionState.Connected -> "${state.profileName} • ${formatDuration(elapsedSec)}"
                                 is ConnectionState.Connecting -> state.detail
                                 is ConnectionState.Error -> state.message
-                                ConnectionState.Disconnected -> "Toque no escudo para iniciar o túnel real UDP:53"
+                                ConnectionState.Disconnected -> {
+                                    if (selectedProfile?.isFullVpn == true) {
+                                        "Pronto para túnel OpenVPN 3 em ${CountryUtils.countryNamePt(selectedProfile.countryCode, selectedProfile.name)}"
+                                    } else {
+                                        "Escolha um país em Servidores para mudar seu IP"
+                                    }
+                                }
                             }
                             Text(
                                 text = subtitleText,
-                                style = if (state is ConnectionState.Connected) {
-                                    MaterialTheme.typography.labelMedium
-                                } else {
-                                    MaterialTheme.typography.bodyMedium
-                                },
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -307,7 +318,83 @@ fun HomeScreen(
                 }
             }
 
-            // Active Gateway Selector Card (Bitmask location row)
+            // REAL Public IP & Country Verification Card
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (connectionState is ConnectionState.Connected && connectionState.mode == VpnMode.OPENVPN_FULL) {
+                            statusColors.connected.copy(alpha = 0.6f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("public_ip_card"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = publicIp?.let { CountryUtils.flagEmoji(it.countryCode) } ?: "🌐",
+                            fontSize = 26.sp,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (connectionState is ConnectionState.Connected && connectionState.mode == VpnMode.OPENVPN_FULL) {
+                                    "IP PÚBLICO ATUAL (VERIFICADO)"
+                                } else {
+                                    "SEU IP PÚBLICO REAL"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = publicIp?.ip ?: if (ipLoading) "Consultando…" else "Toque em atualizar",
+                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                            if (publicIp != null) {
+                                val loc = buildString {
+                                    append(publicIp.countryName)
+                                    if (publicIp.city.isNotBlank()) append(" • ${publicIp.city}")
+                                }
+                                Text(
+                                    text = loc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onRefreshIp,
+                            enabled = !ipLoading,
+                            modifier = Modifier.testTag("refresh_ip_button"),
+                        ) {
+                            if (ipLoading) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Atualizar IP público",
+                                    tint = statusColors.protocolAccent,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Active Server / Country Selector Card
             item {
                 val activeProfile = selectedProfile
                 Surface(
@@ -325,48 +412,63 @@ fun HomeScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(46.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(statusColors.protocolAccentSoft),
+                                .background(
+                                    if (activeProfile?.isFullVpn == true) {
+                                        statusColors.connectedSoft
+                                    } else {
+                                        statusColors.protocolAccentSoft
+                                    }
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = activeProfile?.countryCode ?: "53",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                ),
-                                color = statusColors.protocolAccent,
+                                text = activeProfile?.let { CountryUtils.flagEmoji(it.countryCode) } ?: "🌍",
+                                fontSize = 24.sp,
                             )
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = activeProfile?.name ?: "Selecionar gateway",
+                                    text = activeProfile?.name ?: "Escolher país / servidor",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
-                                if (activeProfile?.mode == VpnMode.FULL_TUNNEL_UDP53) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = statusColors.connectedSoft,
-                                    ) {
-                                        Text(
-                                            text = "FULL",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = statusColors.connected,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                        )
-                                    }
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (activeProfile?.isFullVpn == true) {
+                                        statusColors.connectedSoft
+                                    } else {
+                                        statusColors.connectingSoft
+                                    },
+                                ) {
+                                    Text(
+                                        text = if (activeProfile?.isFullVpn == true) {
+                                            if (activeProfile.supportsUdp53) "UDP:53" else "OPENVPN"
+                                        } else {
+                                            "SÓ DNS"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (activeProfile?.isFullVpn == true) {
+                                            statusColors.connected
+                                        } else {
+                                            statusColors.connecting
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
                                 }
                             }
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = activeProfile?.let { "${it.host}:${it.port} • ${it.mode.labelPt}" }
-                                    ?: "Toque para escolher ou descobrir provedor LEAP",
+                                text = activeProfile?.let {
+                                    "${it.host}:${it.port} (${it.protocol.uppercase()}) • ${it.location}"
+                                } ?: "Toque para ver servidores de vários países",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -388,67 +490,6 @@ fun HomeScreen(
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                }
-            }
-
-            // Transport selector chips (UDP:53 Raw, DNS-53 Framed, DoH)
-            item {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "TRANSPORTE / PORTA 53",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
-                    val availableTransports = if (selectedProfile?.mode == VpnMode.FULL_TUNNEL_UDP53) {
-                        listOf(TransportMode.UDP_53_RAW, TransportMode.UDP_53_DNS_FRAMED)
-                    } else {
-                        TransportMode.entries
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        availableTransports.forEach { mode ->
-                            val isSelected = settings.preferredTransport == mode ||
-                                (selectedProfile?.mode == VpnMode.FULL_TUNNEL_UDP53 &&
-                                    settings.preferredTransport == TransportMode.DOH_HTTPS &&
-                                    mode == TransportMode.UDP_53_DNS_FRAMED)
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { onSelectTransport(mode) },
-                                label = {
-                                    Text(
-                                        text = mode.shortBadge,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = when (mode) {
-                                            TransportMode.UDP_53_RAW -> Icons.Outlined.Dns
-                                            TransportMode.UDP_53_DNS_FRAMED -> Icons.Outlined.Security
-                                            TransportMode.DOH_HTTPS -> Icons.Outlined.Lock
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = statusColors.protocolAccentSoft,
-                                    selectedLabelColor = statusColors.protocolAccent,
-                                    selectedLeadingIconColor = statusColors.protocolAccent,
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("transport_chip_${mode.name.lowercase()}"),
-                            )
-                        }
                     }
                 }
             }
@@ -485,27 +526,33 @@ fun HomeScreen(
                         val latencyText = telemetry.lastLatencyMs?.let { "${it} ms" }
                             ?: selectedProfile?.lastLatencyMs?.let { "${it} ms" }
                             ?: "—"
-                        val avgSub = telemetry.avgLatencyMs?.let { "Média: ${it} ms" }
-                            ?: "Consultas: ${telemetry.dnsQueries}"
+                        val speedSub = if (selectedProfile != null && selectedProfile.speedMbps >= 1.0) {
+                            String.format("Link: %.0f Mbps", selectedProfile.speedMbps)
+                        } else {
+                            "Protocolo: ${selectedProfile?.protocol?.uppercase() ?: "UDP"}"
+                        }
                         TelemetryStatCard(
-                            label = "LATÊNCIA UDP:53",
+                            label = "LATÊNCIA REAL",
                             value = latencyText,
-                            subValue = avgSub,
+                            subValue = speedSub,
                             icon = Icons.Outlined.NetworkCheck,
                             accent = statusColors.connecting,
                             modifier = Modifier.weight(1f),
                         )
                         TelemetryStatCard(
-                            label = "RASTREADORES",
-                            value = telemetry.dnsBlocked.toString(),
-                            subValue = "Pacotes: ${telemetry.packetsRx + telemetry.packetsTx}",
+                            label = if (selectedProfile?.isFullVpn == true) "MOTOR" else "BLOQUEADOS",
+                            value = if (selectedProfile?.isFullVpn == true) "OVPN 3" else telemetry.dnsBlocked.toString(),
+                            subValue = if (selectedProfile?.isFullVpn == true) {
+                                "Criptografia TLS/GCM"
+                            } else {
+                                "Consultas: ${telemetry.dnsQueries}"
+                            },
                             icon = Icons.Rounded.VerifiedUser,
                             accent = statusColors.connected,
                             modifier = Modifier.weight(1f),
                         )
                     }
 
-                    // Live throughput sparkline card
                     if (telemetry.rateHistory.isNotEmpty()) {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
@@ -520,7 +567,7 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = "TRÁFEGO REAL (TUN)",
+                                        text = "TRÁFEGO AO VIVO",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -536,7 +583,7 @@ fun HomeScreen(
                                     lineColor = statusColors.connected,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(52.dp),
+                                        .height(50.dp),
                                 )
                             }
                         }
@@ -544,48 +591,50 @@ fun HomeScreen(
                 }
             }
 
-            // Tracker blocking toggle card
-            item {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            // Tracker blocking card (applies in DNS Shield mode)
+            if (selectedProfile?.isFullVpn != true) {
+                item {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Public,
-                            contentDescription = null,
-                            tint = statusColors.connected,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Bloquear rastreadores e anúncios",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Public,
+                                contentDescription = null,
+                                tint = statusColors.connected,
+                                modifier = Modifier.size(22.dp),
                             )
-                            Text(
-                                text = "Retorna NXDOMAIN no Escudo DNS UDP:53",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Bloquear rastreadores e anúncios",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Ativo no modo Só DNS (UDP:53)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = settings.blockTrackers,
+                                onCheckedChange = onToggleBlockTrackers,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.background,
+                                    checkedTrackColor = statusColors.connected,
+                                ),
+                                modifier = Modifier.testTag("tracker_block_switch"),
                             )
                         }
-                        Switch(
-                            checked = settings.blockTrackers,
-                            onCheckedChange = onToggleBlockTrackers,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.background,
-                                checkedTrackColor = statusColors.connected,
-                            ),
-                            modifier = Modifier.testTag("tracker_block_switch"),
-                        )
                     }
                 }
             }
@@ -630,7 +679,7 @@ private fun PowerShieldOrb(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(188.dp)
+            .size(182.dp)
             .semantics { contentDescription = toggleCd }
             .clip(CircleShape)
             .clickable(
@@ -645,10 +694,9 @@ private fun PowerShieldOrb(
             val center = Offset(size.width / 2f, size.height / 2f)
             val maxR = size.minDimension / 2f
 
-            // Subtle ambient radial glow
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(accentColor.copy(alpha = if (isActive) 0.24f else 0.12f), Color.Transparent),
+                    colors = listOf(accentColor.copy(alpha = if (isActive) 0.25f else 0.12f), Color.Transparent),
                     center = center,
                     radius = maxR,
                 ),
@@ -656,7 +704,6 @@ private fun PowerShieldOrb(
                 center = center,
             )
 
-            // Pulsing radar wave when connected or connecting
             if (isActive || isConnecting) {
                 val waveRadius = maxR * (0.64f + 0.34f * pulse)
                 val waveAlpha = (1f - pulse) * 0.45f
@@ -668,7 +715,6 @@ private fun PowerShieldOrb(
                 )
             }
 
-            // Outer technical ring
             drawCircle(
                 color = accentColor.copy(alpha = 0.28f),
                 radius = maxR * 0.72f,
@@ -676,7 +722,6 @@ private fun PowerShieldOrb(
                 style = Stroke(width = 1.5.dp.toPx()),
             )
 
-            // Spinning connecting arc
             if (isConnecting) {
                 drawArc(
                     color = accentColor,
@@ -690,13 +735,12 @@ private fun PowerShieldOrb(
             }
         }
 
-        // Core tactile orb
         Surface(
             shape = CircleShape,
             color = softColor,
             border = BorderStroke(2.5.dp, accentColor.copy(alpha = if (isActive) 0.95f else 0.55f)),
             tonalElevation = 6.dp,
-            modifier = Modifier.size(124.dp),
+            modifier = Modifier.size(120.dp),
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -714,7 +758,7 @@ private fun PowerShieldOrb(
                     } else {
                         accentColor
                     },
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(42.dp),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -722,7 +766,7 @@ private fun PowerShieldOrb(
                         isActive -> "ON"
                         isConnecting -> "…"
                         isError -> "RETRY"
-                        else -> "OFF"
+                        else -> "LIGAR"
                     },
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = if (connectionState is ConnectionState.Disconnected) {

@@ -102,6 +102,9 @@ private fun Mask53App(viewModel: MainViewModel) {
     val appsLoading by viewModel.appsLoading.collectAsStateWithLifecycle()
     val probingIds by viewModel.probingIds.collectAsStateWithLifecycle()
     val isDiscovering by viewModel.isDiscovering.collectAsStateWithLifecycle()
+    val isRefreshingCountries by viewModel.isRefreshingCountries.collectAsStateWithLifecycle()
+    val publicIp by viewModel.publicIp.collectAsStateWithLifecycle()
+    val ipLoading by viewModel.ipLoading.collectAsStateWithLifecycle()
     val alwaysOnActive by viewModel.alwaysOnActive.collectAsStateWithLifecycle()
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
 
@@ -249,8 +252,11 @@ private fun Mask53App(viewModel: MainViewModel) {
                         telemetry = telemetry,
                         selectedProfile = selectedProfile,
                         settings = settings,
+                        publicIp = publicIp,
+                        ipLoading = ipLoading,
                         alwaysOnActive = alwaysOnActive,
                         onToggleVpn = handleToggleVpn,
+                        onRefreshIp = viewModel::refreshPublicIp,
                         onSelectTransport = viewModel::selectTransport,
                         onToggleBlockTrackers = viewModel::toggleBlockTrackers,
                         onToggleTheme = viewModel::toggleDarkTheme,
@@ -262,13 +268,15 @@ private fun Mask53App(viewModel: MainViewModel) {
                         selectedProfileId = selectedProfile?.id,
                         probingIds = probingIds,
                         isDiscovering = isDiscovering,
+                        isRefreshingCountries = isRefreshingCountries,
                         onSelectProfile = { profile ->
                             viewModel.selectProfile(profile)
                             currentTab = MainTab.HOME
                         },
                         onProbeProfile = viewModel::probeProfile,
-                        onProbeAll = viewModel::probeAllProfiles,
-                        onDiscoverLeap = viewModel::discoverLeapProvider,
+                        onRefreshCountries = { viewModel.refreshCountryServers(silent = false) },
+                        onDiscoverLeap = { domain -> viewModel.discoverLeapProvider(domain, silent = false) },
+                        onImportOvpn = viewModel::importOvpnProfile,
                         onAddCustomServer = viewModel::addCustomServer,
                         onDeleteProfile = viewModel::deleteProfile,
                     )

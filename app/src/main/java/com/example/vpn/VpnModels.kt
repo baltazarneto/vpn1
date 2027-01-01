@@ -1,19 +1,24 @@
 package com.example.vpn
 
 enum class VpnMode(val labelPt: String, val subtitlePt: String) {
+    OPENVPN_FULL(
+        labelPt = "VPN Completa",
+        subtitlePt = "OpenVPN 3 real — muda seu IP, país e criptografa 100% do tráfego"
+    ),
     DNS_SHIELD(
-        labelPt = "Escudo DNS",
-        subtitlePt = "Intercepta UDP:53 local e protege consultas sem derrubar a rede"
+        labelPt = "Só DNS",
+        subtitlePt = "Intercepta UDP:53 local e bloqueia rastreadores (não muda o IP)"
     ),
     FULL_TUNNEL_UDP53(
-        labelPt = "Túnel UDP:53",
-        subtitlePt = "Roteia 100% do tráfego IPv4 via gateway UDP porta 53"
+        labelPt = "Túnel M5 UDP:53",
+        subtitlePt = "Gateway customizado UDP porta 53 com AES-256-GCM"
     )
 }
 
 enum class TransportMode(val labelPt: String, val shortBadge: String) {
     UDP_53_RAW("UDP:53 Direto", "UDP:53"),
     UDP_53_DNS_FRAMED("UDP:53 Disfarce DNS", "DNS-53"),
+    TCP_443("TCP:443 / OpenVPN", "TCP:443"),
     DOH_HTTPS("DNS-over-HTTPS (RFC 8484)", "DoH")
 }
 
@@ -86,6 +91,7 @@ data class VpnConfig(
     val port: Int = 53,
     val psk: String = "",
     val dohUrl: String = "https://cloudflare-dns.com/dns-query",
+    val ovpnConfig: String = "",
     val blockTrackers: Boolean = true,
     val splitMode: SplitMode = SplitMode.ALL_APPS,
     val splitPackages: Set<String> = emptySet(),

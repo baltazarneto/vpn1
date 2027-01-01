@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -25,7 +27,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.AlertDialog
@@ -57,12 +59,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.ServerProfileEntity
-import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.Mask53ThemeTokens
+import com.example.vpn.CountryUtils
 import com.example.vpn.TransportMode
 import com.example.vpn.VpnMode
+
+private enum class ServerFilter(val label: String) {
+    ALL("Todos"),
+    UDP53("UDP:53"),
+    COUNTRIES("Países"),
+    BITMASK("Bitmask"),
+    DNS("Só DNS"),
+}
 
 @Composable
 fun ServersScreen(
@@ -70,10 +81,12 @@ fun ServersScreen(
     selectedProfileId: Long?,
     probingIds: Set<Long>,
     isDiscovering: Boolean,
+    isRefreshingCountries: Boolean,
     onSelectProfile: (ServerProfileEntity) -> Unit,
     onProbeProfile: (ServerProfileEntity) -> Unit,
-    onProbeAll: () -> Unit,
+    onRefreshCountries: () -> Unit,
     onDiscoverLeap: (String) -> Unit,
+    onImportOvpn: (name: String, ovpnText: String) -> Unit,
     onAddCustomServer: (
         name: String,
         host: String,
@@ -87,16 +100,24 @@ fun ServersScreen(
     modifier: Modifier = Modifier,
 ) {
     val statusColors = Mask53ThemeTokens.status
-    var leapDomain by remember { mutableStateOf("") }
+    var leapDomain by remember { mutableStateOf("riseup.net") }
+    var activeFilter by remember { mutableStateOf(ServerFilter.ALL) }
     var showAddDialog by remember { mutableStateOf(false) }
 
-    val dnsProfiles = remember(profiles) { profiles.filter { it.mode == VpnMode.DNS_SHIELD } }
-    val tunnelProfiles = remember(profiles) { profiles.filter { it.mode == VpnMode.FULL_TUNNEL_UDP53 } }
+    val filteredProfiles = remember(profiles, activeFilter) {
+        when (activeFilter) {
+            ServerFilter.ALL -> profiles
+            ServerFilter.UDP53 -> profiles.filter { it.supportsUdp53 }
+            ServerFilter.COUNTRIES -> profiles.filter { it.source == "VPNGATE" || it.source == "CUSTOM" && it.isFullVpn }
+            ServerFilter.BITMASK -> profiles.filter { it.isLeapDiscovered }
+            ServerFilter.DNS -> profiles.filter { it.mode == VpnMode.DNS_SHIELD }
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp)
@@ -111,33 +132,38 @@ fun ServersScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Servidores & Provedores",
+                            text = "Países & Servidores",
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Text(
-                            text = "Resolvers UDP:53 reais e descoberta Bitmask/LEAP",
+                            text = "OpenVPN 3 real: Bitmask UDP:53 + VPN Gate global",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     OutlinedButton(
-                        onClick = onProbeAll,
+                        onClick = onRefreshCountries,
+                        enabled = !isRefreshingCountries,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("probe_all_button"),
+                        modifier = Modifier.testTag("refresh_countries_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Speed,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        if (isRefreshingCountries) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                         Spacer(Modifier.width(6.dp))
-                        Text("Ping", style = MaterialTheme.typography.labelLarge)
+                        Text("Países", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
 
-            // Bitmask / LEAP Provider Discovery Card
+            // Bitmask / LEAP Real OpenVPN3 UDP:53 Bootstrap Card
             item {
                 Surface(
                     shape = MaterialTheme.shapes.large,
@@ -150,23 +176,23 @@ fun ServersScreen(
                             Icon(
                                 imageVector = Icons.Outlined.TravelExplore,
                                 contentDescription = null,
-                                tint = statusColors.protocolAccent,
+                                tint = statusColors.connected,
                                 modifier = Modifier.size(20.dp),
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Provedor Bitmask / LEAP",
+                                text = "Bitmask / Riseup (UDP porta 53)",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Busca real de gateways em /provider.json e /3/config/eip-service.json",
+                            text = "Baixa CA, certificado TLS real (/3/cert) e gateways OpenVPN 3 em UDP:53",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -182,12 +208,11 @@ fun ServersScreen(
                             )
                             Button(
                                 onClick = {
-                                    val target = leapDomain.trim().ifBlank { "riseup.net" }
-                                    onDiscoverLeap(target)
+                                    onDiscoverLeap(leapDomain.trim().ifBlank { "riseup.net" })
                                 },
                                 enabled = !isDiscovering,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = statusColors.protocolAccent,
+                                    containerColor = statusColors.connected,
                                     contentColor = MaterialTheme.colorScheme.background,
                                 ),
                                 modifier = Modifier
@@ -201,7 +226,7 @@ fun ServersScreen(
                                         modifier = Modifier.size(18.dp),
                                     )
                                 } else {
-                                    Text("Buscar")
+                                    Text("Carregar")
                                 }
                             }
                         }
@@ -219,7 +244,6 @@ fun ServersScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                         )
                                     },
-                                    modifier = Modifier.testTag("leap_preset_${preset.substringBefore('.')}"),
                                 )
                             }
                         }
@@ -227,34 +251,26 @@ fun ServersScreen(
                 }
             }
 
-            // Section: DNS Shield presets (immediate working UDP:53 / DoH)
-            if (dnsProfiles.isNotEmpty()) {
-                item {
-                    SectionLabel(
-                        title = "ESCUDO DNS (PROTEÇÃO IMEDIATA)",
-                        count = dnsProfiles.size,
-                    )
-                }
-                items(dnsProfiles, key = { it.id }) { profile ->
-                    ServerProfileCard(
-                        profile = profile,
-                        isSelected = profile.id == selectedProfileId,
-                        isProbing = probingIds.contains(profile.id),
-                        onSelect = { onSelectProfile(profile) },
-                        onProbe = { onProbeProfile(profile) },
-                        onDelete = if (!profile.isBuiltIn) ({ onDeleteProfile(profile) }) else null,
-                    )
+            // Filter Chips
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    ServerFilter.entries.forEach { f ->
+                        FilterChip(
+                            selected = activeFilter == f,
+                            onClick = { activeFilter = f },
+                            label = { Text(f.label, maxLines = 1) },
+                            modifier = Modifier.testTag("server_filter_${f.name.lowercase()}"),
+                        )
+                    }
                 }
             }
 
-            // Section: Full Tunnel UDP:53 gateways
-            item {
-                SectionLabel(
-                    title = "GATEWAYS TÚNEL UDP:53",
-                    count = tunnelProfiles.size,
-                )
-            }
-            if (tunnelProfiles.isEmpty()) {
+            if (filteredProfiles.isEmpty()) {
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
@@ -274,13 +290,13 @@ fun ServersScreen(
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "Nenhum gateway UDP:53 customizado ainda",
+                                text = "Nenhum servidor neste filtro",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Busque um provedor Bitmask/LEAP acima ou toque em + para adicionar seu servidor UDP porta 53.",
+                                text = "Toque em 'Países' para baixar servidores ao vivo ou em '+' para importar um arquivo .ovpn.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -288,14 +304,14 @@ fun ServersScreen(
                     }
                 }
             } else {
-                items(tunnelProfiles, key = { it.id }) { profile ->
+                items(filteredProfiles, key = { it.id }) { profile ->
                     ServerProfileCard(
                         profile = profile,
                         isSelected = profile.id == selectedProfileId,
                         isProbing = probingIds.contains(profile.id),
                         onSelect = { onSelectProfile(profile) },
                         onProbe = { onProbeProfile(profile) },
-                        onDelete = { onDeleteProfile(profile) },
+                        onDelete = if (!profile.isBuiltIn) ({ onDeleteProfile(profile) }) else null,
                     )
                 }
             }
@@ -318,34 +334,16 @@ fun ServersScreen(
     }
 
     if (showAddDialog) {
-        AddServerDialog(
+        AddOrImportDialog(
             onDismiss = { showAddDialog = false },
-            onSave = { name, host, port, mode, transport, psk, dohUrl ->
+            onImportOvpn = { name, ovpn ->
+                onImportOvpn(name, ovpn)
+                showAddDialog = false
+            },
+            onSaveCustom = { name, host, port, mode, transport, psk, dohUrl ->
                 onAddCustomServer(name, host, port, mode, transport, psk, dohUrl)
                 showAddDialog = false
             },
-        )
-    }
-}
-
-@Composable
-private fun SectionLabel(title: String, count: Int) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp, start = 4.dp, end = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = "$count",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -377,25 +375,16 @@ private fun ServerProfileCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(
-                        if (profile.mode == VpnMode.FULL_TUNNEL_UDP53) {
-                            statusColors.connectedSoft
-                        } else {
-                            statusColors.protocolAccentSoft
-                        }
+                        if (profile.isFullVpn) statusColors.connectedSoft else statusColors.protocolAccentSoft
                     ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = profile.countryCode.take(2),
-                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                    color = if (profile.mode == VpnMode.FULL_TUNNEL_UDP53) {
-                        statusColors.connected
-                    } else {
-                        statusColors.protocolAccent
-                    },
+                    text = CountryUtils.flagEmoji(profile.countryCode),
+                    fontSize = 22.sp,
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -421,7 +410,7 @@ private fun ServerProfileCard(
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${profile.host}:${profile.port} • ${profile.location}",
+                    text = profile.location,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -439,11 +428,21 @@ private fun ServerProfileCard(
                             bg = statusColors.protocolAccentSoft,
                         )
                     }
-                    if (profile.isLeapDiscovered) {
-                        MiniBadge(
-                            text = "LEAP/EIP",
+                    when {
+                        profile.isLeapDiscovered -> MiniBadge(
+                            text = "BITMASK",
                             fg = statusColors.connected,
                             bg = statusColors.connectedSoft,
+                        )
+                        profile.source == "VPNGATE" -> MiniBadge(
+                            text = "OPENVPN 3",
+                            fg = statusColors.connected,
+                            bg = statusColors.connectedSoft,
+                        )
+                        profile.mode == VpnMode.DNS_SHIELD -> MiniBadge(
+                            text = "SÓ DNS",
+                            fg = statusColors.connecting,
+                            bg = statusColors.connectingSoft,
                         )
                     }
                     val latMs = profile.lastLatencyMs
@@ -458,7 +457,7 @@ private fun ServerProfileCard(
                             bg = MaterialTheme.colorScheme.surfaceVariant,
                         )
                         profile.lastError != null -> MiniBadge(
-                            text = "Sem resposta",
+                            text = "Off",
                             fg = statusColors.danger,
                             bg = statusColors.dangerSoft,
                         )
@@ -472,10 +471,7 @@ private fun ServerProfileCard(
                 modifier = Modifier.testTag("probe_server_${profile.id}"),
             ) {
                 if (isProbing) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                 } else {
                     Icon(
                         imageVector = Icons.Outlined.NetworkCheck,
@@ -517,9 +513,10 @@ private fun MiniBadge(
 }
 
 @Composable
-private fun AddServerDialog(
+private fun AddOrImportDialog(
     onDismiss: () -> Unit,
-    onSave: (
+    onImportOvpn: (name: String, ovpnText: String) -> Unit,
+    onSaveCustom: (
         name: String,
         host: String,
         port: Int,
@@ -529,74 +526,74 @@ private fun AddServerDialog(
         dohUrl: String,
     ) -> Unit,
 ) {
+    var importTab by remember { mutableStateOf(true) }
     var name by remember { mutableStateOf("") }
+    var ovpnText by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
     var portText by remember { mutableStateOf("53") }
-    var mode by remember { mutableStateOf(VpnMode.FULL_TUNNEL_UDP53) }
-    var transport by remember { mutableStateOf(TransportMode.UDP_53_DNS_FRAMED) }
     var psk by remember { mutableStateOf("") }
-    var dohUrl by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Dns, contentDescription = null) },
-        title = { Text("Novo servidor / UDP:53") },
+        title = { Text("Adicionar VPN") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VpnMode.entries.forEach { m ->
-                        FilterChip(
-                            selected = mode == m,
-                            onClick = {
-                                mode = m
-                                if (m == VpnMode.FULL_TUNNEL_UDP53 && transport == TransportMode.DOH_HTTPS) {
-                                    transport = TransportMode.UDP_53_DNS_FRAMED
-                                }
-                            },
-                            label = { Text(m.labelPt, style = MaterialTheme.typography.labelSmall) },
-                        )
-                    }
+                    FilterChip(
+                        selected = importTab,
+                        onClick = { importTab = true },
+                        label = { Text("Importar .ovpn") },
+                    )
+                    FilterChip(
+                        selected = !importTab,
+                        onClick = { importTab = false },
+                        label = { Text("DNS / M5") },
+                    )
                 }
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Nome do perfil") },
-                    placeholder = { Text("Meu Gateway BR") },
+                    placeholder = { Text("Meu Servidor UDP:53") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("dialog_name_input"),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                if (importTab) {
                     OutlinedTextField(
-                        value = host,
-                        onValueChange = { host = it },
-                        label = { Text("Host ou IP") },
-                        placeholder = { Text("198.51.100.10") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("dialog_host_input"),
+                        value = ovpnText,
+                        onValueChange = { ovpnText = it },
+                        label = { Text("Conteúdo do arquivo .ovpn") },
+                        placeholder = { Text("client\ndev tun\nproto udp\nremote ip 53\n...") },
+                        minLines = 4,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth().testTag("dialog_ovpn_input"),
                     )
-                    OutlinedTextField(
-                        value = portText,
-                        onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-                        label = { Text("Porta") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.width(88.dp).testTag("dialog_port_input"),
-                    )
-                }
-                if (mode == VpnMode.FULL_TUNNEL_UDP53) {
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = host,
+                            onValueChange = { host = it },
+                            label = { Text("Host ou IP") },
+                            placeholder = { Text("1.1.1.1") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("dialog_host_input"),
+                        )
+                        OutlinedTextField(
+                            value = portText,
+                            onValueChange = { portText = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Porta") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(88.dp).testTag("dialog_port_input"),
+                        )
+                    }
                     OutlinedTextField(
                         value = psk,
                         onValueChange = { psk = it },
-                        label = { Text("Chave PSK AES-256-GCM (opcional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = dohUrl,
-                        onValueChange = { dohUrl = it },
-                        label = { Text("URL DoH (opcional)") },
-                        placeholder = { Text("https://dns.exemplo/dns-query") },
+                        label = { Text("Chave PSK (opcional para túnel M5)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -606,10 +603,15 @@ private fun AddServerDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val port = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 53
-                    onSave(name, host, port, mode, transport, psk, dohUrl)
+                    if (importTab) {
+                        onImportOvpn(name, ovpnText)
+                    } else {
+                        val port = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 53
+                        val mode = if (psk.isNotBlank()) VpnMode.FULL_TUNNEL_UDP53 else VpnMode.DNS_SHIELD
+                        onSaveCustom(name, host, port, mode, TransportMode.UDP_53_RAW, psk, "")
+                    }
                 },
-                enabled = host.isNotBlank(),
+                enabled = if (importTab) ovpnText.isNotBlank() else host.isNotBlank(),
                 modifier = Modifier.testTag("dialog_save_server_button"),
             ) {
                 Text("Salvar")
