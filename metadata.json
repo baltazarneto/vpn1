@@ -1,0 +1,6 @@
+{
+  "name": "Mask53",
+  "description": "Cliente VPN inspirado no Bitmask com túnel UDP porta 53, escudo DNS e descoberta de provedores LEAP/EIP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

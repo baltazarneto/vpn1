@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Mask53</string>
+    <string name="vpn_notification_channel_name">Status da VPN Mask53</string>
+    <string name="vpn_notification_channel_desc">Mostra o estado ativo do túnel UDP porta 53 e estatísticas reais de tráfego.</string>
+    <string name="vpn_action_disconnect">Desconectar</string>
+    <string name="vpn_status_connected">Protegido</string>
+    <string name="vpn_status_connecting">Conectando…</string>
+    <string name="vpn_status_disconnected">Desconectado</string>
+    <string name="vpn_status_error">Falha na conexão</string>
+    <string name="nav_home">Proteção</string>
+    <string name="nav_servers">Servidores</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_logs">Logs</string>
+    <string name="mode_dns_shield">Escudo DNS</string>
+    <string name="mode_full_tunnel">Túnel UDP:53</string>
+    <string name="cd_toggle_vpn">Alternar conexão VPN</string>
+    <string name="cd_back">Voltar</string>
+    <string name="cd_add_server">Adicionar servidor ou provedor</string>
+    <string name="cd_test_latency">Testar latência UDP porta 53</string>
+    <string name="cd_delete_server">Remover servidor</string>
+    <string name="cd_clear_logs">Limpar logs</string>
+    <string name="cd_settings">Configurações</string>
+    <string name="cd_network_backdrop">Rede criptografada abstrata</string>
+</resources>

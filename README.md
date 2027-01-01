@@ -1,11 +1,19 @@
-<div align="center">
+# Mask53
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Cliente VPN Android inspirado no **Bitmask** com suporte a **UDP porta 53**, **Escudo DNS (UDP:53 / DoH)**, **Túnel IPv4 completo com framing M5 e AES-256-GCM opcional**, descoberta de provedores **LEAP / EIP** e **Split Tunneling** por aplicativo.
 
-  <h1>Built with AI Studio</h2>
+## APK pronto para baixar
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+O APK compilado já está salvo diretamente em:
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+- **`apk/Mask53-debug.apk`**
 
-</div>
+## Build automático pelo GitHub Actions
+
+O workflow `.github/workflows/build-apk.yml` também compila o projeto automaticamente e publica o artefato **`Mask53-debug-apk`** na aba **Actions** do GitHub a cada push.
+
+## Como compilar localmente
+
+```bash
+./gradlew :app:assembleDebug
+```
