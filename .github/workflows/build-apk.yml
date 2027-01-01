@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-apk:
@@ -27,8 +27,15 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_MANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -n "$SDK_MANAGER" ]; then
+            echo "Using sdkmanager: $SDK_MANAGER"
+            yes | "$SDK_MANAGER" --licenses || true
+          else
+            echo "ANDROID_HOME=$ANDROID_HOME (sdkmanager not found, relying on pre-installed licenses)"
+          fi
 
       - name: Ensure debug keystore exists
         run: |
